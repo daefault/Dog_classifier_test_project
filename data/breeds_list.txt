@@ -1,0 +1,120 @@
+Chihuahua
+Japanese Spaniel
+Maltese Dog
+Pekinese
+Shih-Tzu
+Blenheim Spaniel
+Papillon
+Toy Terrier
+Rhodesian Ridgeback
+Afghan Hound
+Basset Hound
+Beagle
+Bloodhound
+Bluetick Coonhound
+Black and Tan Coonhound
+Walker Hound
+English Foxhound
+Redbone
+Borzoi
+Irish Wolfhound
+Italian Greyhound
+Whippet
+Ibizan Hound
+Norwegian Elkhound
+Otterhound
+Saluki
+Scottish Deerhound
+Weimaraner
+Staffordshire Bull Terrier
+American Staffordshire Terrier
+Bedlington Terrier
+Border Terrier
+Kerry Blue Terrier
+Irish Terrier
+Norfolk Terrier
+Norwich Terrier
+Yorkshire Terrier
+Wire-haired Fox Terrier
+Lakeland Terrier
+Sealyham Terrier
+Airedale Terrier
+Cairn Terrier
+Australian Terrier
+Dandie Dinmont Terrier
+Boston Terrier
+Miniature Schnauzer
+Giant Schnauzer
+Standard Schnauzer
+Scottish Terrier
+Tibetan Terrier
+Silky Terrier
+Soft-coated Wheaten Terrier
+West Highland White Terrier
+Lhasa Apso
+Flat-coated Retriever
+Curly-coated Retriever
+Golden Retriever
+Labrador Retriever
+Chesapeake Bay Retriever
+German Shorthaired Pointer
+Vizsla
+English Setter
+Irish Setter
+Gordon Setter
+Brittany Spaniel
+Clumber Spaniel
+English Springer Spaniel
+Welsh Springer Spaniel
+Cocker Spaniel
+Sussex Spaniel
+Irish Water Spaniel
+Kuvasz
+Schipperke
+Groenendael
+Malinois
+Briard
+Kelpie
+Komondor
+Old English Sheepdog
+Shetland Sheepdog
+Collie
+Border Collie
+Bouvier des Flandres
+Rottweiler
+German Shepherd
+Doberman Pinscher
+Miniature Pinscher
+Greater Swiss Mountain Dog
+Bernese Mountain Dog
+Appenzeller Sennenhund
+Entlebucher Sennenhund
+Boxer
+Bullmastiff
+Tibetan Mastiff
+French Bulldog
+Great Dane
+Saint Bernard
+American Eskimo Dog
+Alaskan Malamute
+Siberian Husky
+Affenpinscher
+Basenji
+Pug
+Leonberger
+Newfoundland
+Great Pyrenees
+Samoyed
+Pomeranian
+Chow Chow
+Keeshond
+Brussels Griffon
+Pembroke Welsh Corgi
+Cardigan Welsh Corgi
+Toy Poodle
+Miniature Poodle
+Standard Poodle
+Mexican Hairless Dog
+Dingo
+Dhole
+African Wild Dog

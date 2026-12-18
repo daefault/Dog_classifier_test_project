@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Определитель пород собак</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+        
+        .container {
+            max-width: 650px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            overflow: hidden;
+        }
+        
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 30px;
+            text-align: center;
+        }
+        
+        .header h1 {
+            font-size: 28px;
+            margin-bottom: 10px;
+        }
+        
+        .header p {
+            opacity: 0.9;
+        }
+        
+        .content {
+            padding: 30px;
+        }
+        
+        .upload-area {
+            border: 2px dashed #667eea;
+            border-radius: 15px;
+            padding: 40px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.3s;
+            background: #f8f9ff;
+        }
+        
+        .upload-area:hover {
+            background: #f0f2ff;
+            border-color: #764ba2;
+        }
+        
+        .upload-icon {
+            font-size: 48px;
+            margin-bottom: 10px;
+        }
+        
+        .upload-text {
+            color: #666;
+        }
+        
+        #file-input,
+        #file-input-video {
+            display: none;
+        }
+        
+        .preview {
+            text-align: center;
+            margin: 20px 0;
+            display: none;
+        }
+        
+        .preview img {
+            max-width: 100%;
+            max-height: 300px;
+            border-radius: 10px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+        }
+        
+        .button-row {
+            display: flex;
+            gap: 10px;
+            margin-top: 10px;
+        }
+        
+        .button-row button {
+            flex: 1;
+            margin-top: 0;
+        }
+        
+        button {
+            width: 100%;
+            padding: 15px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 10px;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: transform 0.2s;
+            margin-top: 10px;
+        }
+        
+        button:hover:not(:disabled) {
+            transform: translateY(-2px);
+        }
+        
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+        
+        .loading {
+            text-align: center;
+            padding: 20px;
+            display: none;
+        }
+        
+        .spinner {
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #667eea;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 10px;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        .results {
+            margin-top: 20px;
+            display: none;
+        }
+        
+        .result-card {
+            background: #f8f9ff;
+            border-radius: 10px;
+            overflow: hidden;
+        }
+        
+        .result-header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 20px;
+            text-align: center;
+        }
+        
+        .result-header h2 {
+            font-size: 24px;
+            margin-bottom: 5px;
+        }
+        
+        .result-sub {
+            font-size: 12px;
+            opacity: 0.8;
+            margin-top: 5px;
+        }
+        
+        .other-predictions {
+            padding: 15px;
+        }
+        
+        .prediction-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 12px;
+            border-bottom: 1px solid #e0e0e0;
+        }
+        
+        .prediction-item:last-child {
+            border-bottom: none;
+        }
+        
+        .prediction-name {
+            font-weight: 500;
+        }
+        
+        .prediction-name small {
+            font-size: 11px;
+            color: #999;
+            font-weight: normal;
+        }
+        
+        .prediction-percent {
+            color: #667eea;
+            font-weight: bold;
+        }
+        
+        /* --- Результаты полного анализа (детекция + границы) --- */
+        
+        .annotated-photo {
+            padding: 15px;
+            text-align: center;
+        }
+        
+        .annotated-photo img {
+            max-width: 100%;
+            border-radius: 10px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+        }
+        
+        .dogs-list {
+            padding: 0 15px 15px;
+        }
+        
+        .dog-item {
+            background: white;
+            border: 1px solid #e0e0e0;
+            border-radius: 10px;
+            padding: 12px 15px;
+            margin-top: 10px;
+            display: flex;
+            align-items: flex-start;
+            gap: 12px;
+        }
+        
+        .dog-index {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            min-width: 28px;
+            height: 28px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 13px;
+            font-weight: bold;
+            margin-top: 2px;
+        }
+        
+        .dog-info {
+            flex: 1;
+        }
+        
+        .dog-breed {
+            font-weight: bold;
+            font-size: 15px;
+        }
+        
+        .dog-breed small {
+            font-weight: normal;
+            color: #999;
+            font-size: 11px;
+            margin-left: 5px;
+        }
+        
+        .dog-details {
+            font-size: 12px;
+            color: #666;
+            margin-top: 4px;
+            line-height: 1.5;
+        }
+        
+        .badge {
+            display: inline-block;
+            padding: 1px 8px;
+            border-radius: 20px;
+            font-size: 11px;
+            margin-right: 4px;
+        }
+        
+        .badge-ok {
+            background: #e3f7e3;
+            color: #2e7d32;
+        }
+        
+        .badge-warn {
+            background: #fff3e0;
+            color: #ef6c00;
+        }
+        
+        .no-dogs {
+            text-align: center;
+            color: #999;
+            padding: 20px;
+        }
+        
+        /* --- Вкладки Фото / Видео --- */
+        
+        .tabs {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+        
+        .tabs button {
+            width: auto;
+            margin-top: 0;
+            flex: 1;
+            padding: 12px;
+            background: #f0f2ff;
+            color: #667eea;
+            border: 2px solid #e0e4ff;
+            border-radius: 10px;
+            font-size: 15px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        
+        .tabs button.active {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border-color: transparent;
+        }
+        
+        .download-link {
+            display: inline-block;
+            padding: 12px 25px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border-radius: 10px;
+            text-decoration: none;
+            font-weight: bold;
+            margin-top: 10px;
+        }
+        
+        .error {
+            background: #ffebee;
+            color: #c62828;
+            padding: 15px;
+            border-radius: 10px;
+            margin-top: 15px;
+            display: none;
+        }
+        
+        .footer {
+            background: #f8f9ff;
+            padding: 15px;
+            text-align: center;
+            color: #666;
+            font-size: 12px;
+            border-top: 1px solid #e0e0e0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🐕 Определитель пород собак</h1>
+            <p>Детекция собак, выделение границ и определение породы</p>
+        </div>
+        
+        <div class="content">
+            <div class="tabs">
+                <button id="tab-photo" class="active">Фото</button>
+                <button id="tab-video">Видео</button>
+            </div>
+            
+            <div id="photo-section">
+            <div class="upload-area" id="upload-area">
+                <div class="upload-icon">📸</div>
+                <div class="upload-text">Нажмите или перетащите фото сюда</div>
+                <div class="upload-text" style="font-size: 12px; margin-top: 5px;">Поддерживаются JPG, PNG</div>
+            </div>
+            <input type="file" id="file-input" accept="image/*">
+            
+            <div class="preview" id="preview">
+                <img id="preview-image" alt="Preview">
+            </div>
+            
+            <div class="button-row">
+                <button id="predict-btn" disabled>Определить породу</button>
+                <button id="analyze-btn" disabled>Найти собак и границы</button>
+            </div>
+            
+            <div class="loading" id="loading">
+                <div class="spinner"></div>
+                <div>Анализ фото...</div>
+            </div>
+            
+            <div class="results" id="results">
+                <div class="result-card">
+                    <div class="result-header">
+                        <h2 id="top-breed-ru">-</h2>
+                        <div class="result-sub" id="top-breed-en"></div>
+                        <span id="confidence">Уверенность: -</span>
+                    </div>
+                    <div class="other-predictions" id="other-predictions"></div>
+                </div>
+            </div>
+            
+            <div class="results" id="analyze-results">
+                <div class="result-card">
+                    <div class="result-header">
+                        <h2 id="analyze-title">Найдено собак: -</h2>
+                        <div class="result-sub">детекция (YOLO) → границы (U-Net) → порода (EfficientNetB3)</div>
+                    </div>
+                    <div class="annotated-photo">
+                        <img id="annotated-image" alt="Результат разметки" style="display: none;">
+                        <div class="no-dogs" id="no-dogs-message" style="display: none;">
+                            Собаки на фото не найдены.<br>Попробуйте другое фото.
+                        </div>
+                    </div>
+                    <div class="dogs-list" id="dogs-list"></div>
+                </div>
+            </div>
+            
+            </div>
+            
+            <div id="video-section" style="display: none;">
+                <div class="upload-area" id="upload-area-video">
+                    <div class="upload-icon">🎬</div>
+                    <div class="upload-text">Нажмите или перетащите видео сюда</div>
+                    <div class="upload-text" style="font-size: 12px; margin-top: 5px;">MP4, AVI, MOV, MKV, WebM · до 100 МБ · до 60 секунд</div>
+                </div>
+                <input type="file" id="file-input-video" accept="video/*">
+                
+                <div class="preview" id="video-preview">
+                    <video id="preview-video" controls style="max-width: 100%; max-height: 300px; border-radius: 10px;"></video>
+                </div>
+                
+                <button id="video-btn" disabled>Найти собак в видео</button>
+                
+                <div class="loading" id="video-loading">
+                    <div class="spinner"></div>
+                    <div>Обработка видео...
+                    </div>
+                </div>
+                
+                <div class="results" id="video-results">
+                    <div class="result-card">
+                        <div class="result-header">
+                            <h2>Видео с разметкой</h2>
+                            <div class="result-sub" id="video-stats">детекция (YOLO) → границы (U-Net) → порода (EfficientNetB3)</div>
+                        </div>
+                        <div class="annotated-photo">
+                            <video id="result-video" controls style="max-width: 100%; border-radius: 10px;"></video>
+                        </div>
+                        <div class="dogs-list" style="text-align: center;">
+                            <a id="video-download" class="download-link" download="dogs_analyzed.mp4">Скачать видео</a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="error" id="error"></div>
+        </div>
+        
+    </div>
+    
+    <script>
+        const uploadArea = document.getElementById('upload-area');
+        const fileInput = document.getElementById('file-input');
+        const preview = document.getElementById('preview');
+        const previewImage = document.getElementById('preview-image');
+        const predictBtn = document.getElementById('predict-btn');
+        const analyzeBtn = document.getElementById('analyze-btn');
+        const loading = document.getElementById('loading');
+        const results = document.getElementById('results');
+        const analyzeResults = document.getElementById('analyze-results');
+        const errorDiv = document.getElementById('error');
+        const topBreedRu = document.getElementById('top-breed-ru');
+        const topBreedEn = document.getElementById('top-breed-en');
+        const confidence = document.getElementById('confidence');
+        const otherPredictions = document.getElementById('other-predictions');
+        const analyzeTitle = document.getElementById('analyze-title');
+        const annotatedImage = document.getElementById('annotated-image');
+        const noDogsMessage = document.getElementById('no-dogs-message');
+        const dogsList = document.getElementById('dogs-list');
+        
+        let currentFile = null;
+        
+        uploadArea.addEventListener('click', () => fileInput.click());
+        
+        uploadArea.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            uploadArea.style.background = '#e8ebff';
+        });
+        
+        uploadArea.addEventListener('dragleave', () => {
+            uploadArea.style.background = '#f8f9ff';
+        });
+        
+        uploadArea.addEventListener('drop', (e) => {
+            e.preventDefault();
+            uploadArea.style.background = '#f8f9ff';
+            const file = e.dataTransfer.files[0];
+            if (file && file.type.startsWith('image/')) {
+                handleFile(file);
+            }
+        });
+        
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files[0]) {
+                handleFile(e.target.files[0]);
+            }
+        });
+        
+        function handleFile(file) {
+            currentFile = file;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                previewImage.src = e.target.result;
+                preview.style.display = 'block';
+                predictBtn.disabled = false;
+                analyzeBtn.disabled = false;
+                results.style.display = 'none';
+                analyzeResults.style.display = 'none';
+                errorDiv.style.display = 'none';
+            };
+            reader.readAsDataURL(file);
+        }
+        
+        function setError(message) {
+            errorDiv.textContent = message;
+            errorDiv.style.display = 'block';
+        }
+        
+        predictBtn.addEventListener('click', async () => {
+            if (!currentFile) return;
+            
+            const formData = new FormData();
+            formData.append('file', currentFile);
+            
+            predictBtn.disabled = true;
+            loading.style.display = 'block';
+            results.style.display = 'none';
+            analyzeResults.style.display = 'none';
+            errorDiv.style.display = 'none';
+            
+            try {
+                const response = await fetch('/predict', {
+                    method: 'POST',
+                    body: formData
+                });
+                
+                const data = await response.json();
+                
+                if (response.ok) {
+                    topBreedRu.textContent = data.top_breed_ru;
+                    topBreedEn.textContent = data.top_breed_en;
+                    confidence.textContent = `Уверенность: ${(data.confidence * 100).toFixed(1)}%`;
+
+                    otherPredictions.innerHTML = '';
+                    if (data.other_predictions && data.other_predictions.length > 0) {
+                        data.other_predictions.forEach(pred => {
+                            const div = document.createElement('div');
+                            div.className = 'prediction-item';
+                            div.innerHTML = `
+                                <span class="prediction-name">
+                                    ${pred.breed_ru}
+                                    <small>${pred.breed_en}</small>
+                                </span>
+                                <span class="prediction-percent">${(pred.confidence * 100).toFixed(1)}%</span>
+                            `;
+                            otherPredictions.appendChild(div);
+                        });
+                    } else {
+                        otherPredictions.innerHTML = '<div style="padding: 15px; text-align: center; color: #999;">Нет альтернативных предсказаний</div>';
+                    }
+                    results.style.display = 'block';
+                } else {
+                    setError(data.error || 'Ошибка при распознавании');
+                }
+            } catch (err) {
+                setError('Ошибка соединения с сервером');
+            } finally {
+                predictBtn.disabled = false;
+                loading.style.display = 'none';
+            }
+        });
+        
+        analyzeBtn.addEventListener('click', async () => {
+            if (!currentFile) return;
+            
+            const formData = new FormData();
+            formData.append('file', currentFile);
+            
+            analyzeBtn.disabled = true;
+            predictBtn.disabled = true;
+            loading.style.display = 'block';
+            results.style.display = 'none';
+            analyzeResults.style.display = 'none';
+            errorDiv.style.display = 'none';
+            
+            try {
+                const response = await fetch('/analyze', {
+                    method: 'POST',
+                    body: formData
+                });
+                
+                const data = await response.json();
+                
+                if (response.ok) {
+                    analyzeTitle.textContent = `Найдено собак: ${data.count}`;
+                    
+                    dogsList.innerHTML = '';
+                    if (data.count > 0 && data.annotated_image) {
+                        annotatedImage.src = data.annotated_image;
+                        annotatedImage.style.display = 'inline-block';
+                        noDogsMessage.style.display = 'none';
+                    } else {
+                        annotatedImage.style.display = 'none';
+                        noDogsMessage.style.display = 'block';
+                    }
+                    
+                    (data.dogs || []).forEach(dog => {
+                        const boundaryBadge = dog.has_boundary
+                            ? '<span class="badge badge-ok">границы выделены</span>'
+                            : '<span class="badge badge-warn">границы не определены</span>';
+                        const maskInfo = dog.mask_pct !== null && dog.mask_pct !== undefined
+                            ? ` · маска: ${(dog.mask_pct * 100).toFixed(0)}% области`
+                            : '';
+                        const alternatives = (dog.alternatives || [])
+                            .map(a => `${a.breed_ru} (${(a.confidence * 100).toFixed(0)}%)`)
+                            .join(', ');
+                        
+                        const div = document.createElement('div');
+                        div.className = 'dog-item';
+                        div.innerHTML = `
+                            <div class="dog-index">${dog.index || ''}</div>
+                            <div class="dog-info">
+                                <div class="dog-breed">
+                                    ${dog.breed_ru}
+                                    <small>${dog.breed_en}</small>
+                                </div>
+                                <div class="dog-details">
+                                    Порода: <b>${(dog.confidence * 100).toFixed(1)}%</b>
+                                    · детекция: ${(dog.det_conf * 100).toFixed(0)}%
+                                    · ${boundaryBadge}${maskInfo}
+                                    ${alternatives ? `<br>Альтернативы: ${alternatives}` : ''}
+                                </div>
+                            </div>
+                        `;
+                        dogsList.appendChild(div);
+                    });
+                    
+                    analyzeResults.style.display = 'block';
+                } else {
+                    setError(data.error || data.detail || 'Ошибка при анализе');
+                }
+            } catch (err) {
+                setError('Ошибка соединения с сервером');
+            } finally {
+                analyzeBtn.disabled = false;
+                predictBtn.disabled = false;
+                loading.style.display = 'none';
+            }
+        });
+
+        /* --- Вкладка «Видео» --- */
+        const tabPhoto = document.getElementById('tab-photo');
+        const tabVideo = document.getElementById('tab-video');
+        const photoSection = document.getElementById('photo-section');
+        const videoSection = document.getElementById('video-section');
+        const uploadAreaVideo = document.getElementById('upload-area-video');
+        const fileInputVideo = document.getElementById('file-input-video');
+        const videoPreview = document.getElementById('video-preview');
+        const previewVideo = document.getElementById('preview-video');
+        const videoBtn = document.getElementById('video-btn');
+        const videoLoading = document.getElementById('video-loading');
+        const videoResults = document.getElementById('video-results');
+        const resultVideo = document.getElementById('result-video');
+        const videoDownload = document.getElementById('video-download');
+        const videoStats = document.getElementById('video-stats');
+
+        let currentVideo = null;
+
+        function showTab(tab) {
+            const isPhoto = tab === 'photo';
+            tabPhoto.classList.toggle('active', isPhoto);
+            tabVideo.classList.toggle('active', !isPhoto);
+            photoSection.style.display = isPhoto ? 'block' : 'none';
+            videoSection.style.display = isPhoto ? 'none' : 'block';
+        }
+
+        tabPhoto.addEventListener('click', () => showTab('photo'));
+        tabVideo.addEventListener('click', () => showTab('video'));
+
+        uploadAreaVideo.addEventListener('click', () => fileInputVideo.click());
+
+        uploadAreaVideo.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            uploadAreaVideo.style.background = '#e8ebff';
+        });
+
+        uploadAreaVideo.addEventListener('dragleave', () => {
+            uploadAreaVideo.style.background = '#f8f9ff';
+        });
+
+        uploadAreaVideo.addEventListener('drop', (e) => {
+            e.preventDefault();
+            uploadAreaVideo.style.background = '#f8f9ff';
+            const file = e.dataTransfer.files[0];
+            if (file && file.type.startsWith('video/')) {
+                handleVideo(file);
+            } else if (file) {
+                setError('Файл должен быть видео (mp4, avi, mov, mkv, webm)');
+                errorDiv.style.display = 'block';
+            }
+        });
+
+        fileInputVideo.addEventListener('change', (e) => {
+            if (e.target.files[0]) {
+                handleVideo(e.target.files[0]);
+            }
+        });
+
+        function handleVideo(file) {
+            currentVideo = file;
+            if (previewVideo.src) {
+                URL.revokeObjectURL(previewVideo.src);
+            }
+            previewVideo.src = URL.createObjectURL(file);
+            videoPreview.style.display = 'block';
+            videoBtn.disabled = false;
+            videoResults.style.display = 'none';
+            errorDiv.style.display = 'none';
+        }
+
+        videoBtn.addEventListener('click', async () => {
+            if (!currentVideo) return;
+
+            const formData = new FormData();
+            formData.append('file', currentVideo);
+
+            videoBtn.disabled = true;
+            videoLoading.style.display = 'block';
+            videoResults.style.display = 'none';
+            errorDiv.style.display = 'none';
+
+            try {
+                const response = await fetch('/analyze_video', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                if (response.ok) {
+                    const blob = await response.blob();
+                    const url = URL.createObjectURL(blob);
+                    resultVideo.src = url;
+                    videoDownload.href = url;
+
+                    const cd = response.headers.get('Content-Disposition') || '';
+                    const match = cd.match(/filename="?([^";]+)"?/);
+                    if (match) {
+                        videoDownload.download = match[1];
+                    }
+
+                    const frames = response.headers.get('X-Video-Frames') || '-';
+                    const analyzed = response.headers.get('X-Video-Analyzed') || '-';
+                    const time = response.headers.get('X-Video-Time-S') || '-';
+                    videoStats.innerHTML =
+                        `кадров: ${frames} · проанализировано: ${analyzed} · время: ${time} с`;
+
+                    videoResults.style.display = 'block';
+                } else {
+                    let msg = 'Ошибка при обработке видео';
+                    try {
+                        const data = await response.json();
+                        msg = data.error || data.detail || msg;
+                    } catch (e) {}
+                    setError(msg);
+                }
+            } catch (err) {
+                setError('Ошибка соединения с сервером');
+            } finally {
+                videoBtn.disabled = false;
+                videoLoading.style.display = 'none';
+            }
+        });
+    </script>
+</body>
+</html>
