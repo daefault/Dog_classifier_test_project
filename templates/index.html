@@ -173,36 +173,6 @@
             margin-top: 5px;
         }
         
-        .other-predictions {
-            padding: 15px;
-        }
-        
-        .prediction-item {
-            display: flex;
-            justify-content: space-between;
-            padding: 12px;
-            border-bottom: 1px solid #e0e0e0;
-        }
-        
-        .prediction-item:last-child {
-            border-bottom: none;
-        }
-        
-        .prediction-name {
-            font-weight: 500;
-        }
-        
-        .prediction-name small {
-            font-size: 11px;
-            color: #999;
-            font-weight: normal;
-        }
-        
-        .prediction-percent {
-            color: #667eea;
-            font-weight: bold;
-        }
-        
         /* --- Результаты полного анализа (детекция + границы) --- */
         
         .annotated-photo {
@@ -377,24 +347,12 @@
             </div>
             
             <div class="button-row">
-                <button id="predict-btn" disabled>Определить породу</button>
-                <button id="analyze-btn" disabled>Найти собак и границы</button>
+                <button id="analyze-btn" disabled>Найти собак и определить породу</button>
             </div>
             
             <div class="loading" id="loading">
                 <div class="spinner"></div>
                 <div>Анализ фото...</div>
-            </div>
-            
-            <div class="results" id="results">
-                <div class="result-card">
-                    <div class="result-header">
-                        <h2 id="top-breed-ru">-</h2>
-                        <div class="result-sub" id="top-breed-en"></div>
-                        <span id="confidence">Уверенность: -</span>
-                    </div>
-                    <div class="other-predictions" id="other-predictions"></div>
-                </div>
             </div>
             
             <div class="results" id="analyze-results">
@@ -461,16 +419,10 @@
         const fileInput = document.getElementById('file-input');
         const preview = document.getElementById('preview');
         const previewImage = document.getElementById('preview-image');
-        const predictBtn = document.getElementById('predict-btn');
         const analyzeBtn = document.getElementById('analyze-btn');
         const loading = document.getElementById('loading');
-        const results = document.getElementById('results');
         const analyzeResults = document.getElementById('analyze-results');
         const errorDiv = document.getElementById('error');
-        const topBreedRu = document.getElementById('top-breed-ru');
-        const topBreedEn = document.getElementById('top-breed-en');
-        const confidence = document.getElementById('confidence');
-        const otherPredictions = document.getElementById('other-predictions');
         const analyzeTitle = document.getElementById('analyze-title');
         const annotatedImage = document.getElementById('annotated-image');
         const noDogsMessage = document.getElementById('no-dogs-message');
@@ -510,9 +462,7 @@
             reader.onload = (e) => {
                 previewImage.src = e.target.result;
                 preview.style.display = 'block';
-                predictBtn.disabled = false;
                 analyzeBtn.disabled = false;
-                results.style.display = 'none';
                 analyzeResults.style.display = 'none';
                 errorDiv.style.display = 'none';
             };
@@ -524,60 +474,6 @@
             errorDiv.style.display = 'block';
         }
         
-        predictBtn.addEventListener('click', async () => {
-            if (!currentFile) return;
-            
-            const formData = new FormData();
-            formData.append('file', currentFile);
-            
-            predictBtn.disabled = true;
-            loading.style.display = 'block';
-            results.style.display = 'none';
-            analyzeResults.style.display = 'none';
-            errorDiv.style.display = 'none';
-            
-            try {
-                const response = await fetch('/predict', {
-                    method: 'POST',
-                    body: formData
-                });
-                
-                const data = await response.json();
-                
-                if (response.ok) {
-                    topBreedRu.textContent = data.top_breed_ru;
-                    topBreedEn.textContent = data.top_breed_en;
-                    confidence.textContent = `Уверенность: ${(data.confidence * 100).toFixed(1)}%`;
-
-                    otherPredictions.innerHTML = '';
-                    if (data.other_predictions && data.other_predictions.length > 0) {
-                        data.other_predictions.forEach(pred => {
-                            const div = document.createElement('div');
-                            div.className = 'prediction-item';
-                            div.innerHTML = `
-                                <span class="prediction-name">
-                                    ${pred.breed_ru}
-                                    <small>${pred.breed_en}</small>
-                                </span>
-                                <span class="prediction-percent">${(pred.confidence * 100).toFixed(1)}%</span>
-                            `;
-                            otherPredictions.appendChild(div);
-                        });
-                    } else {
-                        otherPredictions.innerHTML = '<div style="padding: 15px; text-align: center; color: #999;">Нет альтернативных предсказаний</div>';
-                    }
-                    results.style.display = 'block';
-                } else {
-                    setError(data.error || 'Ошибка при распознавании');
-                }
-            } catch (err) {
-                setError('Ошибка соединения с сервером');
-            } finally {
-                predictBtn.disabled = false;
-                loading.style.display = 'none';
-            }
-        });
-        
         analyzeBtn.addEventListener('click', async () => {
             if (!currentFile) return;
             
@@ -585,9 +481,7 @@
             formData.append('file', currentFile);
             
             analyzeBtn.disabled = true;
-            predictBtn.disabled = true;
             loading.style.display = 'block';
-            results.style.display = 'none';
             analyzeResults.style.display = 'none';
             errorDiv.style.display = 'none';
             
@@ -651,7 +545,6 @@
                 setError('Ошибка соединения с сервером');
             } finally {
                 analyzeBtn.disabled = false;
-                predictBtn.disabled = false;
                 loading.style.display = 'none';
             }
         });

@@ -1,8 +1,6 @@
-"""Полный пайплайн анализа фото: детекция -> сегментация -> классификация.
+"""Пайплайн анализа фото: детекция -> сегментация -> классификация -> отрисовка.
 
-Для каждой собаки, найденной детектором: рамка (YOLOv8) -> маска (U-Net)
--> порода (EfficientNetB3) -> отрисовка на фото. Модели передаются снаружи,
-поэтому пайплайн можно проверить без нейросетевых библиотек.
+Модели передаются снаружи, поэтому пайплайн можно проверить без нейросетевых библиотек.
 """
 
 import base64
@@ -23,11 +21,10 @@ MIN_CONTOUR_AREA = 50              # минимальная площадь ко�
 
 
 def _load_font(size: int) -> ImageFont.FreeTypeFont:
-    """Шрифт с кириллицей для подписей (cv2.putText русский текст не умеет).
-
-    Arial есть на Windows: Pillow сам найдёт его в C:/Windows/Fonts.
-    """
-    return ImageFont.truetype("arial.ttf", size)
+    try:
+        return ImageFont.truetype("arial.ttf", size)
+    except OSError:  # arial есть только на Windows - на Linux берём DejaVuSans
+        return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", size)
 
 
 def largest_component(mask: np.ndarray) -> np.ndarray | None:
@@ -90,12 +87,13 @@ def draw_detections(image_bgr: np.ndarray, dogs: list[dict]) -> np.ndarray:
         ox, oy = dog["_crop_xy"]
         mh, mw = mask.shape[:2]
         region = overlay[oy:oy + mh, ox:ox + mw]
-        if region.shape[:2] == (mh, mw):
-            m = mask.astype(bool)
-            fill = np.array(MASK_FILL_COLOR, dtype=np.float32)
-            region[m] = (region[m].astype(np.float32) * 0.6 + fill * 0.4).astype(np.uint8)
+        m = mask.astype(bool)
+        fill = np.array(MASK_FILL_COLOR, dtype=np.float32)
+        region[m] = (region[m].astype(np.float32) * 0.6 + fill * 0.4).astype(np.uint8)
         if dog["_contour"] is not None:
-            cv2.drawContours(overlay, [dog["_contour"] + np.array([ox, oy])], -1, CONTOUR_COLOR, 3)
+            # LINE_AA: контур рисуется со сглаживанием, без «ступенек»
+            cv2.drawContours(overlay, [dog["_contour"] + np.array([ox, oy])], -1,
+                             CONTOUR_COLOR, 3, cv2.LINE_AA)
 
     # 2. Рамки детектора (cv2)
     for dog in dogs:
@@ -107,6 +105,8 @@ def draw_detections(image_bgr: np.ndarray, dogs: list[dict]) -> np.ndarray:
     draw = ImageDraw.Draw(pil)
     img_h, img_w = overlay.shape[:2]
     for dog in dogs:
+        if not dog.get("breed_ru"):  # собака только что появилась - породы ещё нет
+            continue
         x1, y1, _, _ = dog["bbox"]
         text = f"{dog['breed_ru']} ({dog['confidence'] * 100:.0f}%)"
         _draw_label(draw, text, x1, y1, img_w)
@@ -128,12 +128,14 @@ def _json_dog(dog: dict) -> dict:
     return {k: (list(v) if k == "bbox" else v) for k, v in dog.items() if not k.startswith("_")}
 
 
-def find_dogs(image_bgr: np.ndarray, detector, segmenter, classifier) -> list[dict]:
-    """Ищет собак на изображении и прогоняет каждую через сегментацию и классификацию.
+def find_dogs(image_bgr: np.ndarray, detector, segmenter, classifier,
+              full: bool = True, segment: bool = True) -> list[dict]:
+    """Ищет собак и прогоняет каждую через сегментацию и классификацию.
 
-    Возвращает собак СО служебными полями (_mask, _contour, _probs ...): они
-    нужны для отрисовки и стабилизации видео, но в JSON не попадают
-    (используется и для кадров видео, см. app/video.py).
+    Возвращает собак со служебными полями (_mask, _contour, _probs) для
+    отрисовки и стабилизации видео; в JSON они не попадают.
+    full=False - пропуск тяжёлых моделей (породу подтянет стабилизатор),
+    segment=False - отключить только маску (так работает видео).
     """
     img_h, img_w = image_bgr.shape[:2]
     dogs = []
@@ -143,24 +145,29 @@ def find_dogs(image_bgr: np.ndarray, detector, segmenter, classifier) -> list[di
         if crop.size == 0:
             continue
 
-        # маска собаки внутри рамки; слишком мелкая маска - границ не будет
+        # На «пропускных» кадрах видео (full=False) тяжёлые модели пропускаются
         mask, contour, mask_pct = None, None, None
-        comp = largest_component(segmenter.segment(crop))
-        if comp is not None:
-            ratio = float(np.count_nonzero(comp)) / comp.size
-            if ratio >= MASK_MIN_AREA_RATIO:
-                mask, mask_pct = comp, ratio
-                contours, _ = cv2.findContours(comp, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-                if contours:
-                    biggest = max(contours, key=cv2.contourArea)
-                    if cv2.contourArea(biggest) >= MIN_CONTOUR_AREA:
-                        contour = biggest
+        pred = {"top_breed_ru": None, "top_breed_en": None, "confidence": 0.0,
+                "other_predictions": [], "probs": None}
+        if full:
+            if segment:  # видео вызывает с segment=False: граница не рисуется
+                # маска собаки внутри рамки; слишком мелкая маска - границ не будет
+                comp = largest_component(segmenter.segment(crop))
+                if comp is not None:
+                    ratio = float(np.count_nonzero(comp)) / comp.size
+                    if ratio >= MASK_MIN_AREA_RATIO:
+                        mask, mask_pct = comp, ratio
+                        contours, _ = cv2.findContours(comp, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                        if contours:
+                            biggest = max(contours, key=cv2.contourArea)
+                            if cv2.contourArea(biggest) >= MIN_CONTOUR_AREA:
+                                contour = biggest
 
-        # порода - по расширенной рамке (чуть больше контекста модели)
-        cx1, cy1, cx2, cy2 = expand_bbox((x1, y1, x2, y2), BBOX_MARGIN, img_w, img_h)
-        cls_crop = image_bgr[cy1:cy2, cx1:cx2]
-        pred = classifier.predict(Image.fromarray(cv2.cvtColor(cls_crop, cv2.COLOR_BGR2RGB)),
-                                  return_probs=True)
+            # порода - по расширенной рамке (чуть больше контекста модели)
+            cx1, cy1, cx2, cy2 = expand_bbox((x1, y1, x2, y2), BBOX_MARGIN, img_w, img_h)
+            cls_crop = image_bgr[cy1:cy2, cx1:cx2]
+            pred = classifier.predict(Image.fromarray(cv2.cvtColor(cls_crop, cv2.COLOR_BGR2RGB)),
+                                      return_probs=True)
 
         dogs.append({
             "index": len(dogs) + 1,

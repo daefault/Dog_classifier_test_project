@@ -1,33 +1,22 @@
 """Стабилизация предсказаний породы на видео.
 
-Кадры анализируются независимо, и без постобработки подпись породы «дрожит»
-от кадра к кадру (собака поворачивается, смаз движения, освещение). Стабилизатор:
-
-  1) сопоставляет собак между анализируемыми кадрами по IoU рамок - у каждой
-     собаки свой трек со своей историей предсказаний;
-  2) усредняет вероятности за последние STAB_WINDOW кадров (~1.25 с при 8
-     кадрах/с) - процент в подписи не прыгает;
-  3) меняет породу только если кандидат обгоняет текущую на STAB_SWITCH_MARGIN
-     STAB_CONFIRM_FRAMES кадров подряд (гистерезис);
-  4) сглаживает рамку экспоненциальным средним (EMA);
-  5) трек живёт STAB_LOST_LIMIT кадров без детекций (короткое заслонение
-     не сбрасывает подпись).
-
-На вход - список собак из app.pipeline.find_dogs (со служебным полем _probs),
-на выход - тот же список с «успокоенными» породой, уверенностью и рамкой.
+Без постобработки подпись «дрожит» от кадра к кадру. Стабилизатор:
+сопоставляет собак между кадрами по IoU рамок (два прохода), сглаживает
+вероятности пород EMA, меняет породу с гистерезисом (запас + несколько
+кадров подряд), сглаживает рамку EMA и держит трек живым STAB_LOST_LIMIT
+кадров без детекций (рисуется «призраком»).
 """
-
-from collections import deque
 
 import numpy as np
 
 from app.config import (
     STAB_BBOX_ALPHA,
     STAB_CONFIRM_FRAMES,
+    STAB_EMA_ALPHA,
     STAB_IOU_THRESHOLD,
+    STAB_IOU_THRESHOLD_LOW,
     STAB_LOST_LIMIT,
     STAB_SWITCH_MARGIN,
-    STAB_WINDOW,
 )
 
 
@@ -38,7 +27,7 @@ def iou(a, b) -> float:
     ix1 = max(ax1, bx1)
     iy1 = max(ay1, by1)
     ix2 = min(ax2, bx2)
-    iy2 = min(ay2, by2)
+    iy2 = min(by2, ay2)
     iw = max(0, ix2 - ix1)
     ih = max(0, iy2 - iy1)
     inter = iw * ih
@@ -51,54 +40,61 @@ def iou(a, b) -> float:
 
 
 class _Track:
-    """Трек одной собаки: история вероятностей + сглаженная рамка."""
+    """Трек одной собаки: сглаженные вероятности + сглаженная рамка."""
 
-    def __init__(self, probs, bbox, window_size):
-        self.window = deque(maxlen=window_size)
+    def __init__(self, probs, bbox, ema_alpha):
+        self.ema_alpha = ema_alpha
+        self.ema = None          # EMA вектора вероятностей (по всем породам)
+        self.label = None
         if probs is not None:
-            self.window.append(probs)
-        self.label = int(np.argmax(probs)) if probs is not None else None
+            self.ema = np.asarray(probs, dtype=np.float32)
+            self.label = int(np.argmax(self.ema))
         self.pending_label = None  # кандидат на смену породы
         self.pending_count = 0     # сколько кадров кандидат «держится»
         self.bbox = np.asarray(bbox, dtype=np.float32)
         self.lost = 0              # кадров без детекции подряд
 
+    def add_probs(self, probs) -> None:
+        """EMA-сглаживание: new = alpha * новый_кадр + (1 - alpha) * история."""
+        p = np.asarray(probs, dtype=np.float32)
+        if self.ema is None:
+            self.ema = p
+        else:
+            self.ema = self.ema_alpha * p + (1.0 - self.ema_alpha) * self.ema
+
 
 class BreedStabilizer:
     """Сопоставляет собак между кадрами и сглаживает их предсказания.
 
-    names_fn - функция «индекс породы -> (русское название, английское)»,
-    обычно метод classifier.breed_names. Параметры - константы STAB_* из
-    app/config.py. Использование (см. app/video.py):
-
-        st = BreedStabilizer(names_fn=...)
-        dogs = st.update(find_dogs(frame, ...))  # каждый анализируемый кадр
+    names_fn - «индекс породы -> (русское, английское)», обычно
+    classifier.breed_names; параметры - константы STAB_* из app/config.py.
     """
 
     def __init__(
         self,
         names_fn=None,
-        window: int = STAB_WINDOW,
+        ema_alpha: float = STAB_EMA_ALPHA,
         switch_margin: float = STAB_SWITCH_MARGIN,
         confirm_frames: int = STAB_CONFIRM_FRAMES,
         iou_threshold: float = STAB_IOU_THRESHOLD,
+        iou_threshold_low: float = STAB_IOU_THRESHOLD_LOW,
         lost_limit: int = STAB_LOST_LIMIT,
         bbox_alpha: float = STAB_BBOX_ALPHA,
     ):
         self.names_fn = names_fn
-        self.window = max(1, int(window))
-        self.switch_margin = float(switch_margin)
-        self.confirm_frames = max(1, int(confirm_frames))
-        self.iou_threshold = float(iou_threshold)
-        self.lost_limit = max(0, int(lost_limit))
-        self.bbox_alpha = float(bbox_alpha)
+        self.ema_alpha = ema_alpha
+        self.switch_margin = switch_margin
+        self.confirm_frames = confirm_frames
+        self.iou_threshold = iou_threshold
+        self.iou_threshold_low = iou_threshold_low
+        self.lost_limit = lost_limit
+        self.bbox_alpha = bbox_alpha
         self._tracks = []
         self.total_switches = 0  # сколько раз подпись породы сменилась (статистика)
 
     def _smooth_label(self, track) -> None:
-        """Обновляет label трека по усреднённому окну (с гистерезисом)."""
-        mean_probs = np.mean(track.window, axis=0)
-        top = int(np.argmax(mean_probs))
+        """Обновляет label трека по сглаженным EMA-вероятностям (с гистерезисом)."""
+        top = int(np.argmax(track.ema))
 
         if track.label is None:
             track.label = top
@@ -110,7 +106,7 @@ class BreedStabilizer:
             return
 
         # кандидат обгоняет текущую породу с запасом?
-        if mean_probs[top] >= mean_probs[track.label] + self.switch_margin:
+        if track.ema[top] >= track.ema[track.label] + self.switch_margin:
             if track.pending_label == top:
                 track.pending_count += 1
             else:
@@ -127,11 +123,10 @@ class BreedStabilizer:
 
     def _apply_to_dog(self, dog: dict, track) -> None:
         """Пишет сглаженные породу, уверенность и рамку в словарь собаки."""
-        if track.window:
+        if track.ema is not None:
             self._smooth_label(track)
-            mean_probs = np.mean(track.window, axis=0)
             if track.label is not None:
-                dog["confidence"] = float(mean_probs[track.label])
+                dog["confidence"] = float(track.ema[track.label])
                 if self.names_fn is not None:
                     breed_ru, breed_en = self.names_fn(track.label)
                     if breed_ru:
@@ -150,33 +145,52 @@ class BreedStabilizer:
             int(round(float(b[3]))),
         )
 
-    def update(self, dogs: list[dict]) -> list[dict]:
-        """Стабилизирует предсказания текущего анализируемого кадра.
+    def _ghost_dog(self, track, index: int) -> dict:
+        """«Призрак»: собака из состояния трека без детекции (только для отрисовки,
+        в трекинг следующего кадра не попадает)."""
+        x1, y1, x2, y2 = (int(round(float(v))) for v in track.bbox)
+        breed_ru = breed_en = None
+        confidence = 0.0
+        if track.ema is not None and track.label is not None:
+            confidence = float(track.ema[track.label])
+            if self.names_fn is not None:
+                breed_ru, breed_en = self.names_fn(track.label)
+        return {
+            "index": index,
+            "bbox": (x1, y1, x2, y2),
+            "det_conf": 0.0,            # признак кадра без детекции
+            "breed_ru": breed_ru,
+            "breed_en": breed_en,
+            "confidence": confidence,
+            "has_boundary": False,
+            "mask_pct": None,
+            "alternatives": [],
+            # служебные поля (в JSON не попадают)
+            "_mask": None,
+            "_contour": None,
+            "_crop_xy": (x1, y1),
+            "_probs": None,
+        }
 
-        dogs - список из app.pipeline.find_dogs (может быть пустым: треки
-        тогда «стареют», но живут). Возвращает тот же список с обновлёнными
-        breed_ru/breed_en, confidence и bbox.
+    def _match(self, dogs: list[dict], used_tracks: set, used_dogs: set,
+               threshold: float) -> None:
+        """Один проход жадного сопоставления треков с рамками по IoU.
+
+        Сначала самые сильные пары; track.lost=0 и EMA-вероятности обновляются
+        только для новых пар (уже сопоставленные треки пропускаются).
         """
-        if not self._tracks:
-            # первый кадр (или все треки умерли): просто создаём треки
-            for dog in dogs:
-                track = _Track(dog.get("_probs"), dog["bbox"], self.window)
-                self._tracks.append(track)
-                self._apply_to_dog(dog, track)
-                track.lost = 0
-            return dogs
-
-        # 1. Сопоставление рамок с треками по IoU (сначала самые сильные пары)
         pairs = []
         for ti, track in enumerate(self._tracks):
+            if ti in used_tracks:
+                continue
             for di, dog in enumerate(dogs):
+                if di in used_dogs:
+                    continue
                 score = iou(track.bbox, dog["bbox"])
-                if score >= self.iou_threshold:
+                if score >= threshold:
                     pairs.append((score, ti, di))
         pairs.sort(key=lambda p: p[0], reverse=True)
 
-        used_tracks = set()
-        used_dogs = set()
         for _score, ti, di in pairs:
             if ti in used_tracks or di in used_dogs:
                 continue
@@ -185,27 +199,56 @@ class BreedStabilizer:
             track = self._tracks[ti]
             probs = dogs[di].get("_probs")
             if probs is not None:
-                track.window.append(probs)
+                track.add_probs(probs)
             self._apply_to_dog(dogs[di], track)
             track.lost = 0
+
+    def update(self, dogs: list[dict]) -> list[dict]:
+        """Стабилизирует предсказания текущего анализируемого кадра.
+
+        dogs может быть пустым: треки «стареют», но живут; для треков без
+        детекции добавляются «призраки», чтобы разметка не мигала.
+        """
+        if not self._tracks:
+            # первый кадр (или все треки умерли): просто создаём треки
+            for dog in dogs:
+                track = _Track(dog.get("_probs"), dog["bbox"], self.ema_alpha)
+                self._tracks.append(track)
+                self._apply_to_dog(dog, track)
+                track.lost = 0
+            return dogs
+
+        # 1. Сопоставление рамок с треками по IoU: два прохода (обычный порог,
+        #    затем пониженный - при быстром движении IoU заметно падает)
+        used_tracks: set = set()
+        used_dogs: set = set()
+        self._match(dogs, used_tracks, used_dogs, self.iou_threshold)
+        if len(used_dogs) < len(dogs) and len(used_tracks) < len(self._tracks):
+            self._match(dogs, used_tracks, used_dogs, self.iou_threshold_low)
 
         # 2. Новые собаки, которых не с чем было сопоставить
         for di, dog in enumerate(dogs):
             if di not in used_dogs:
-                track = _Track(dog.get("_probs"), dog["bbox"], self.window)
+                track = _Track(dog.get("_probs"), dog["bbox"], self.ema_alpha)
                 self._tracks.append(track)
                 self._apply_to_dog(dog, track)
                 track.lost = 0
 
-        # 3. Треки без пары «стареют»: живут ещё lost_limit кадров, потом удаляются
+        # 3. Треки без пары живут ещё lost_limit кадров и рисуются «призраками»
         alive = []
+        ghosts = []
         for ti, track in enumerate(self._tracks):
             if ti in used_tracks:
                 alive.append(track)
-            else:
-                track.lost += 1
-                if track.lost <= self.lost_limit:
-                    alive.append(track)
+                continue
+            track.lost += 1
+            if track.lost <= self.lost_limit:
+                alive.append(track)
+                ghosts.append(track)
         self._tracks = alive
+
+        # 4. «Призраки» для живых треков, оставшихся без детекции на этом кадре
+        for track in ghosts:
+            dogs.append(self._ghost_dog(track, len(dogs) + 1))
 
         return dogs

@@ -2,7 +2,8 @@
 (notebooks/train_detector.ipynb -> models/dog_detector.pt).
 """
 
-from app.config import COCO_CHECK_CONF, DETECTOR_MODEL_PATH, DET_CONF_THRESHOLD, MAX_DOGS, COCO_MODEL_PATH
+from app.config import (COCO_CHECK_CONF, DETECTOR_IMGSZ, DETECTOR_MODEL_PATH,
+                        DET_CONF_THRESHOLD, MAX_DOGS, COCO_MODEL_PATH)
 
 # Животные в COCO (обычная YOLO знает их все), dog — класс 16
 ANIMAL_CLASSES = [14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
@@ -18,19 +19,15 @@ class DogDetector:
                 "Нет файла models/dog_detector.pt - обучите его "
                 "в notebooks/train_detector.ipynb (Google Colab)."
             )
-        # ultralytics импортируем здесь: библиотека тяжёлая (torch),
-        # не будем тормозить импорт всего приложения
+        # ultralytics (тяжёлый torch) импортируем здесь, а не на уровне приложения
         from ultralytics import YOLO
+        import torch
+        torch.set_num_threads(4)  # иначе torch конкурирует с TF за ядра и всё тормозит
 
         print("Загрузка детектора:", DETECTOR_MODEL_PATH)
         self.model = YOLO(str(DETECTOR_MODEL_PATH))
-        # Наш детектор обучен только на собаках (Stanford Dogs, один класс
-        # "dog"), поэтому любое похожее животное — кошку, лошадь — он тоже
-        # называет собакой. Каждую рамку проверяет обычная YOLO, обученная на
-        # COCO (80 классов, включая все основные виды животных): рамка
-        # остаётся, только если самым уверенным животным в ней оказалась
-        # собака. При первом запуске веса yolov8n.pt (~6 МБ) скачаются сами
-        # и останутся в папке проекта.
+        # каждую рамку проверяет обычная YOLO (COCO): остаётся, только если
+        # самым уверенным животным в ней оказалась собака (веса скачаются сами)
         self.coco = YOLO(str(COCO_MODEL_PATH))
 
     def detect(self, image_bgr) -> list[dict]:
@@ -38,7 +35,8 @@ class DogDetector:
 
         Рамки, в которых обычная YOLO видит не собаку, отбрасываются (см. _is_dog).
         """
-        result = self.model.predict(source=image_bgr, conf=DET_CONF_THRESHOLD, verbose=False)[0]
+        result = self.model.predict(source=image_bgr, conf=DET_CONF_THRESHOLD,
+                                    imgsz=DETECTOR_IMGSZ, verbose=False)[0]
         dogs = []
         for box in result.boxes:
             x1, y1, x2, y2 = box.xyxy[0].tolist()
@@ -53,7 +51,7 @@ class DogDetector:
         если самым уверенным животным в рамке оказалась не собака — рамка мимо.
         Животное COCO не распознала вовсе — не спорим с нашим детектором.
         """
-        result = self.coco.predict(source=crop, conf=COCO_CHECK_CONF,
+        result = self.coco.predict(source=crop, conf=COCO_CHECK_CONF, imgsz=DETECTOR_IMGSZ,
                                    classes=ANIMAL_CLASSES, verbose=False)[0]
         if len(result.boxes) == 0:
             return True

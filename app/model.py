@@ -4,11 +4,10 @@ import numpy as np
 from PIL import Image
 import tensorflow as tf
 
-from app.config import MODEL_PATH, BREEDS_LIST_PATH, IMG_SIZE, USE_TTA
+from app.config import MODEL_PATH, BREEDS_LIST_PATH, IMG_SIZE
 from app.ru_names import RUSSIAN_BREEDS
 
-# переводы в нижнем регистре: чтобы "Black And Tan Coonhound" и
-# "Black and Tan Coonhound" находились в словаре одинаково
+# ключи в нижнем регистре: вариант написания породы не должен ломать поиск
 def _norm(name: str) -> str:
     """Приводит название породы к единому виду для поиска в словаре."""
     return re.sub(r"[-\s]+", " ", name.lower()).strip()
@@ -35,14 +34,12 @@ class DogBreedClassifier:
         self.model = tf.keras.models.load_model(MODEL_PATH)
         with open(BREEDS_LIST_PATH, encoding="utf-8") as f:
             self.breeds = [line.strip() for line in f if line.strip()]
-        self.use_tta = USE_TTA
         print(f"Классификатор готов: {len(self.breeds)} пород.")
 
     def breed_names(self, idx: int) -> tuple[str, str]:
         """Индекс выхода модели -> (название по-русски, по-английски)."""
         eng = self.breeds[idx]
-        # в списке пород бывают имена папок датасета ("n02085620-Chihuahua",
-        # "black-and-tan_coonhound") - приводим их к читаемому виду
+        # имена папок датасета ("n02085620-Chihuahua") -> читаемый вид
         eng = re.sub(r"^n\d+-", "", eng).replace("_", " ").strip()
         eng = " ".join(w.capitalize() for w in eng.split())
         return _RUSSIAN.get(_norm(eng), eng), eng
@@ -61,13 +58,6 @@ class DogBreedClassifier:
         (app/stabilizer.py); в JSON-ответах API вектор не нужен.
         """
         probs = self.model.predict(self._to_input(image), verbose=0)[0]
-
-        # TTA: усредняем с предсказанием для зеркальной копии. В Stanford Dogs
-        # собаки сняты и слева, и справа, поэтому усреднение повышает точность
-        # (~+1-2%) и делает вероятность стабильнее на видео
-        if self.use_tta:
-            flipped = image.transpose(Image.FLIP_LEFT_RIGHT)
-            probs = (probs + self.model.predict(self._to_input(flipped), verbose=0)[0]) / 2
 
         top = np.argsort(probs)[-5:][::-1]
         breeds = []

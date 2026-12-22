@@ -1,26 +1,25 @@
 import asyncio
-import cv2
 import io
 import shutil
 import tempfile
 from pathlib import Path
 
 from PIL import Image
-from fastapi import APIRouter, File, UploadFile
+from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.background import BackgroundTask
 
 from app.config import (
-    BBOX_MARGIN,
     BREEDS_LIST_PATH,
     DETECTOR_MODEL_PATH,
+    IMG_MAX_FILE_MB,
     MODEL_PATH,
     SEG_MODEL_PATH,
     VIDEO_MAX_FILE_MB,
 )
 from app.detector import DogDetector
 from app.model import DogBreedClassifier
-from app.pipeline import analyze_image, clamp_bbox, expand_bbox
+from app.pipeline import analyze_image
 from app.segmenter import DogSegmenter
 from app.utils import pil_image_to_bgr
 from app.video import VideoProcessor
@@ -29,8 +28,7 @@ router = APIRouter()
 
 HTML_PATH = Path(__file__).resolve().parent.parent / "templates" / "index.html"
 
-# Модели создаются при первом запросе и живут в памяти до остановки сервера:
-# грузить их заново на каждый запрос было бы слишком медленно
+# Модели создаются при первом запросе и живут в памяти до остановки сервера
 _detector = None
 _segmenter = None
 _classifier = None
@@ -57,35 +55,29 @@ def get_classifier():
     return _classifier
 
 
+def _decode_image(contents: bytes):
+    """Байты файла -> BGR-массив; битый или неизвестный формат -> 400, а не 500."""
+    try:
+        return pil_image_to_bgr(Image.open(io.BytesIO(contents)))
+    except Exception:
+        raise HTTPException(
+            status_code=400,
+            detail="Не удалось прочитать изображение - поддерживаются JPG, PNG, WEBP, BMP, TIFF, GIF")
+
+
 @router.get("/")
 async def home():
     """Страница веб-интерфейса (templates/index.html)."""
     return FileResponse(HTML_PATH)
 
 
-@router.post("/predict")
-async def predict(file: UploadFile = File(...)):
-    """Топ-5 пород для самой уверенно найденной на фото собаки.
-
-    Область для классификации вырезается так же, как в /analyze
-    (рамка детектора + 15% запаса), поэтому оба раздела отвечают одинаково.
-    """
-    contents = await file.read()
-    image_bgr = pil_image_to_bgr(Image.open(io.BytesIO(contents)))
-    dogs = get_detector().detect(image_bgr)
-    if not dogs:
-        return JSONResponse(status_code=404, content={"error": "Собака на фото не найдена"})
-    img_h, img_w = image_bgr.shape[:2]
-    x1, y1, x2, y2 = expand_bbox(clamp_bbox(dogs[0]["bbox"], img_w, img_h), BBOX_MARGIN, img_w, img_h)
-    crop = Image.fromarray(cv2.cvtColor(image_bgr[y1:y2, x1:x2], cv2.COLOR_BGR2RGB))
-    return get_classifier().predict(crop)
-
-
 @router.post("/analyze")
 async def analyze(file: UploadFile = File(...)):
     """Полный анализ фото: детекция -> границы -> порода + размеченное фото (base64)."""
     contents = await file.read()
-    image_bgr = pil_image_to_bgr(Image.open(io.BytesIO(contents)))
+    if len(contents) > IMG_MAX_FILE_MB * 1024 * 1024:
+        return JSONResponse(status_code=413, content={"error": f"Файл больше {IMG_MAX_FILE_MB} МБ"})
+    image_bgr = _decode_image(contents)
     return analyze_image(image_bgr, get_detector(), get_segmenter(), get_classifier())
 
 
@@ -106,7 +98,14 @@ async def analyze_video(file: UploadFile = File(...)):
     src.write_bytes(contents)
 
     processor = VideoProcessor(get_detector(), get_segmenter(), get_classifier())
-    stats = await asyncio.to_thread(processor.process_file, src, dst)
+    try:
+        stats = await asyncio.to_thread(processor.process_file, src, dst)
+    except ValueError as e:
+        shutil.rmtree(tmp_dir, True)  # битый/длинный файл - понятная ошибка вместо 500
+        return JSONResponse(status_code=400, content={"error": str(e)})
+    except Exception:
+        shutil.rmtree(tmp_dir, True)
+        return JSONResponse(status_code=400, content={"error": "Не удалось обработать видео"})
 
     return FileResponse(
         dst,
